@@ -60,6 +60,10 @@ dotback config
 - `[backup.<name>]` (required): each rule must include:
 - `location` (required): file or directory to copy.
 - `after-backup` (optional): commands to run after backup completes.
+  Use `$storeDir` for the expanded backup directory or `${storeDir}/archive.tar.gz`
+  to append a path. For example, `tar -C $storeDir -czf ../backup.tar.gz .`
+  passes the directory as one argument even when it contains spaces.
+  The existing `$STOREDIR`, `$DATE` and `$TIME` variables remain available.
 - `ignore` (optional): glob patterns used to skip paths during copy.
 
 Example:

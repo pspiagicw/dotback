@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/kballard/go-shellquote"
@@ -78,18 +79,26 @@ func sanitizeConfig(config *Config) {
 
 	for _, cmd := range config.AfterBackup {
 		variables := generateVariables(config)
-		templatedCmd := demp.ResolveTemplate(cmd, variables)
-		args, err := shellquote.Split(templatedCmd)
+		// Split before expanding so spaces and quotes in storeDir stay in one argument.
+		args, err := shellquote.Split(cmd)
 
 		if err != nil {
 			goreland.LogFatal("Failed to parse command '%s': %v", cmd, err)
 		}
 
+		for i, arg := range args {
+			// demp expects every braced variable to end in the same argument.
+			if start := strings.LastIndex(arg, "${"); start >= 0 && !strings.Contains(arg[start:], "}") {
+				goreland.LogFatal("Unclosed variable in command '%s'", cmd)
+			}
+			args[i] = demp.ResolveTemplate(arg, variables)
+		}
 		config.Commands = append(config.Commands, args)
 	}
 }
 func generateVariables(config *Config) map[string]string {
 	vars := map[string]string{
+		"storeDir": config.StoreDir,
 		"STOREDIR": config.StoreDir,
 		"DATE":     time.Now().Local().Format(time.DateOnly),
 		"TIME":     time.Now().Local().Format(time.TimeOnly),
