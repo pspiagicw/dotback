@@ -46,7 +46,17 @@ type BackupCMD struct {
 }
 
 func (b *BackupCMD) Run(opts *Opts) error {
-	backup.Backup(opts.ConfigPath, b.DryRun, b.Ignore, b.Rules)
+	return backup.Backup(opts.ConfigPath, b.DryRun, b.Ignore, b.Rules)
+}
+
+type StatusCMD struct{}
+
+func (s *StatusCMD) Run() error {
+	status, err := backup.LastStatus()
+	if err != nil {
+		return err
+	}
+	fmt.Println(status)
 	return nil
 }
 
@@ -84,6 +94,7 @@ var CLI struct {
 	ConfigPath string `help:"Alternate config file"`
 
 	Backup  BackupCMD  `cmd:"" help:"Backup your dotfiles!"`
+	Status  StatusCMD  `cmd:"" help:"Show when the last backup started and whether it succeeded."`
 	Config  ConfigCMD  `cmd:"" help:"Print the current config."`
 	Version VersionCMD `cmd:"" help:"Print version info"`
 }
@@ -91,6 +102,6 @@ var CLI struct {
 func ParseArguments(version string) *kong.Context {
 
 	ctx := kong.Parse(&CLI)
-	ctx.Run(&Opts{CLI.ConfigPath, version})
+	ctx.FatalIfErrorf(ctx.Run(&Opts{CLI.ConfigPath, version}))
 	return ctx
 }

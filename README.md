@@ -148,6 +148,28 @@ Notes:
 ![demo](./gifs/backup.gif)
 ![ignore](./gifs/ignore.gif)
 
+### Last backup status
+
+Run `dotback status` to see when your last backup started and whether it
+succeeded. This works even if the configuration or source files are gone.
+
+```text
+Last backup: 2026-04-06T10:15:00+02:00 (successful)
+```
+
+The command reads a single per-user record in
+`$XDG_STATE_HOME/dotback/last-backup.json` (normally under `~/.local/state`
+on Linux). It includes the config path if you supplied one. Dry runs and
+cancellations before the initial confirmation leave the record alone.
+
+A running or interrupted backup shows as `incomplete`, including when you
+decline the after-backup step. A failed copy or after-backup command marks
+the run as `failed`. If a copy fails, dotback skips the after-backup
+commands and exits with an error.
+
+If the state file cannot be updated, dotback prints a warning and still
+runs the backup. For overlapping backups, the last update wins.
+
 ## Limitations
 
 - Not incremental/versioned backup.

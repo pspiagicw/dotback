@@ -1,9 +1,13 @@
 package backup
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 
 	mapset "github.com/deckarep/golang-set/v2"
+	cp "github.com/otiai10/copy"
 	"github.com/pspiagicw/dotback/config"
 	"github.com/pspiagicw/goreland"
 )
@@ -14,7 +18,7 @@ type opts struct {
 	args   []string
 }
 
-func Backup(configPath string, dryRun bool, ignore bool, rules []string) {
+func Backup(configPath string, dryRun bool, ignore bool, rules []string) error {
 
 	configFile := config.NewConfig(configPath)
 
@@ -24,12 +28,17 @@ func Backup(configPath string, dryRun bool, ignore bool, rules []string) {
 		args:   rules,
 	}
 
-	startBackup(configFile, o)
-	postBackup(configFile, o)
+	selected := filterRules(configFile, o)
+	logRules(selected, o)
+
+	return trackBackup(configPath, dryRun, func() error {
+		return runBackup(configFile, o, selected)
+	})
 }
+
 func logRules(rules []string, o *opts) {
 
-	if len(rules) == 0 && len(o.args) != 1 {
+	if len(rules) == 0 {
 		goreland.LogFatal("No rules to execute, check command or arguments.")
 	}
 
@@ -41,14 +50,17 @@ func logRules(rules []string, o *opts) {
 	goreland.Confirm("Do you want to start the backup ?", "User cancelled the backup")
 }
 
-func startBackup(configFile *config.Config, o *opts) {
-	rulesToExecute := filterRules(configFile, o)
-
-	logRules(rulesToExecute, o)
-
-	for _, rule := range rulesToExecute {
-		executeRule(configFile, rule, o)
+func runBackup(configFile *config.Config, o *opts, rules []string) error {
+	var copyErr error
+	for _, rule := range rules {
+		if err := executeRule(configFile, rule, o); err != nil {
+			copyErr = errors.Join(copyErr, err)
+		}
 	}
+	if copyErr != nil {
+		return copyErr
+	}
+	return postBackup(configFile, o)
 }
 
 func filterRules(configFile *config.Config, o *opts) []string {
@@ -72,16 +84,20 @@ func filterRules(configFile *config.Config, o *opts) []string {
 	return results.ToSlice()
 }
 
-func postBackup(configFile *config.Config, o *opts) {
+func postBackup(configFile *config.Config, o *opts) error {
 	goreland.LogInfo("Backup complete!")
-	goreland.Confirm("Run the after-backup procedure ?", "User cancelled the after-backup procedure.")
-
-	runAfterBackup(configFile, o)
+	if len(configFile.AfterBackup) > 0 {
+		goreland.Confirm("Run the after-backup procedure ?", "User cancelled the after-backup procedure.")
+		if err := runAfterBackup(configFile, o); err != nil {
+			return err
+		}
+	}
 
 	goreland.LogSuccess("Backup successful!")
+	return nil
 }
 
-func executeRule(configFile *config.Config, name string, o *opts) {
+func executeRule(configFile *config.Config, name string, o *opts) error {
 
 	rule := configFile.Rules[name]
 
@@ -90,14 +106,31 @@ func executeRule(configFile *config.Config, name string, o *opts) {
 	src := rule.Location
 	dest := filepath.Join(configFile.StoreDir, filepath.Base(src))
 
-	if !o.dryRun {
-		goreland.CopyIgnoreGit(src, dest, configFile.Ignore)
-	} else {
+	if o.dryRun {
 		goreland.LogInfo("Move %s -> %s", src, dest)
+		return nil
 	}
+
+	// CopyIgnoreGit logs errors without returning them. Keep its skip rules
+	// but propagate failures so they cannot be recorded as a successful backup.
+	err := cp.Copy(src, dest, cp.Options{Skip: func(info os.FileInfo, path, _ string) (bool, error) {
+		if info.IsDir() && filepath.Base(path) == ".git" {
+			return true, nil
+		}
+		for _, pattern := range configFile.Ignore {
+			if match, err := filepath.Match(pattern, path); err != nil || match {
+				return match, err
+			}
+		}
+		return false, nil
+	}})
+	if err != nil {
+		return fmt.Errorf("copying %s: %w", src, err)
+	}
+	return nil
 }
 
-func runAfterBackup(configFile *config.Config, opts *opts) {
+func runAfterBackup(configFile *config.Config, opts *opts) error {
 
 	for i := range configFile.AfterBackup {
 		cmd := configFile.AfterBackup[i]
@@ -109,9 +142,13 @@ func runAfterBackup(configFile *config.Config, opts *opts) {
 			continue
 		}
 
+		if len(command) == 0 {
+			return fmt.Errorf("empty after-backup command at position %d", i+1)
+		}
 		err := goreland.ExecuteDir(command[0], command[1:], []string{}, configFile.StoreDir)
 		if err != nil {
-			goreland.LogFatal("Error executing: %v", err)
+			return fmt.Errorf("after-backup command %d: %w", i+1, err)
 		}
 	}
+	return nil
 }
